@@ -2,7 +2,7 @@
 
 A small QR code generator that runs on **Cloudflare Workers**.
 
-- Enter a URL, get a **PNG with a transparent background** (black modules).
+- Enter a URL, get a **PNG with a transparent background** (black modules) and the logo in the centre.
 - Dark mode switch (remembers your choice, follows the OS by default).
 - No login, no database, no secrets: the Worker is fully stateless.
 - No runtime dependencies: the QR encoder and PNG writer are included in `src/`.
@@ -38,12 +38,32 @@ npm run deploy
 
 - `src/index.ts`: the Worker. `GET /` serves the page; `POST /api/generate` takes `{"url": "..."}` and
   returns a PNG. Only `http://` and `https://` URLs up to 2048 bytes are accepted.
-- `src/qr.ts`, `src/png.ts`: QR encoding (byte mode, error correction M, versions 1-40) and a
-  1-bit transparent PNG writer.
+- `src/qr.ts`: QR encoding (byte mode, versions 1-40). It uses the strongest error correction that
+  fits the URL (H, then Q, then M).
+- `src/render.ts`: draws the code, clears the middle and places the logo.
+- `src/logo.ts`, `src/logo-data.ts`: the logo, embedded as a small palette image and resized per code.
+- `src/png.ts`: palette PNG writer with transparency.
 - `src/index.html`: the UI.
 
-Typical URLs encode in a few milliseconds; a URL near the 2048-character maximum can approach the
-Workers Free plan's 10 ms CPU limit.
+## The logo
+
+The logo covers up to ~30% of the code's width. Because a logo hides part of the code, the renderer
+checks how many data codewords it would damage and shrinks the logo until each error-correction block
+uses at most 60% of what it can repair, so the rest is headroom for printing and camera noise.
+Very short URLs therefore get a slightly smaller logo, and very long URLs (over ~1,270 bytes, where
+the code can only use a weaker error-correction level) get a smaller one too.
+
+To change the logo, replace `assets/logo.png` (a circular logo on a transparent background works best)
+and regenerate the embedded data:
+
+```sh
+pip install pillow numpy
+python3 scripts/build-logo.py
+```
+
+Each code takes a few milliseconds of CPU (mostly PNG compression). That is fine on the Workers Paid
+plan; on the Free plan's 10 ms CPU limit, the first request to a cold instance may occasionally exceed
+it. If you see "Exceeded CPU limit" errors, the Paid plan resolves it.
 
 ## License
 

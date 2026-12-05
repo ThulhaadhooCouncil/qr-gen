@@ -1,26 +1,37 @@
 /**
- * Minimal QR Code encoder: byte mode, error-correction level M, versions 1-40.
+ * Minimal QR Code encoder: byte mode, error-correction levels M/Q/H, versions 1-40.
  * No dependencies, so it runs unchanged on Cloudflare Workers.
  *
  * Returns the module matrix as a flat Uint8Array (1 = dark) plus its side length.
  */
 
+export type Ecl = "M" | "Q" | "H";
+
 export interface QrMatrix {
   size: number;
+  ecl: Ecl;
   /** Row-major, `size * size` entries; 1 = dark module, 0 = light. */
   modules: Uint8Array;
+  /** Per module: index of the (interleaved) codeword it belongs to, or -1 for function modules. */
+  codewordOf: Int16Array;
+  /** Per interleaved codeword: the Reed-Solomon block it belongs to. */
+  blockOf: Uint8Array;
+  /** Codeword errors each block can correct (floor(ecc codewords / 2)). */
+  maxErrorsPerBlock: number;
 }
 
-// Error-correction level M tables, indexed by version (index 0 unused).
-const ECC_PER_BLOCK = [
-  -1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28,
-  28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
-];
-const NUM_BLOCKS = [
-  -1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31,
-  33, 35, 37, 38, 40, 43, 45, 47, 49,
-];
-const FORMAT_BITS_M = 0; // level M = 0b00
+// Error-correction tables, indexed by version (index 0 unused).
+const ECC_PER_BLOCK: Record<Ecl, number[]> = {
+  M: [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
+  Q: [-1, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+  H: [-1, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+};
+const NUM_BLOCKS: Record<Ecl, number[]> = {
+  M: [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
+  Q: [-1, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68],
+  H: [-1, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81],
+};
+const FORMAT_BITS: Record<Ecl, number> = { M: 0, Q: 3, H: 2 };
 
 const MAX_VERSION = 40;
 
@@ -34,8 +45,8 @@ function rawDataModules(ver: number): number {
   return n;
 }
 
-function dataCodewords(ver: number): number {
-  return Math.floor(rawDataModules(ver) / 8) - ECC_PER_BLOCK[ver] * NUM_BLOCKS[ver];
+function dataCodewords(ver: number, ecl: Ecl): number {
+  return Math.floor(rawDataModules(ver) / 8) - ECC_PER_BLOCK[ecl][ver] * NUM_BLOCKS[ecl][ver];
 }
 
 // ---------- Reed-Solomon over GF(256), polynomial 0x11D ----------
@@ -81,7 +92,7 @@ function utf8(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
 
-function buildCodewords(bytes: Uint8Array, ver: number): number[] {
+function buildCodewords(bytes: Uint8Array, ver: number, ecl: Ecl): { codewords: number[]; blockOf: Uint8Array } {
   const bits: number[] = [];
   const push = (value: number, len: number) => {
     for (let i = len - 1; i >= 0; i--) bits.push((value >>> i) & 1);
@@ -90,7 +101,7 @@ function buildCodewords(bytes: Uint8Array, ver: number): number[] {
   push(bytes.length, ver <= 9 ? 8 : 16);
   for (const b of bytes) push(b, 8);
 
-  const capacityBits = dataCodewords(ver) * 8;
+  const capacityBits = dataCodewords(ver, ecl) * 8;
   push(0, Math.min(4, capacityBits - bits.length)); // terminator
   push(0, (8 - (bits.length % 8)) % 8); // byte-align
 
@@ -100,11 +111,11 @@ function buildCodewords(bytes: Uint8Array, ver: number): number[] {
     for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j];
     data.push(v);
   }
-  for (let pad = 0xec; data.length < dataCodewords(ver); pad ^= 0xec ^ 0x11) data.push(pad);
+  for (let pad = 0xec; data.length < dataCodewords(ver, ecl); pad ^= 0xec ^ 0x11) data.push(pad);
 
   // Split into blocks, add error correction, interleave.
-  const numBlocks = NUM_BLOCKS[ver];
-  const eccLen = ECC_PER_BLOCK[ver];
+  const numBlocks = NUM_BLOCKS[ecl][ver];
+  const eccLen = ECC_PER_BLOCK[ecl][ver];
   const raw = Math.floor(rawDataModules(ver) / 8);
   const numShort = numBlocks - (raw % numBlocks);
   const shortLen = Math.floor(raw / numBlocks);
@@ -120,12 +131,16 @@ function buildCodewords(bytes: Uint8Array, ver: number): number[] {
   }
 
   const out: number[] = [];
+  const blockOf: number[] = [];
   for (let i = 0; i < blocks[0].length; i++) {
     blocks.forEach((block, j) => {
-      if (i !== shortLen - eccLen || j >= numShort) out.push(block[i]);
+      if (i !== shortLen - eccLen || j >= numShort) {
+        out.push(block[i]);
+        blockOf.push(j);
+      }
     });
   }
-  return out;
+  return { codewords: out, blockOf: Uint8Array.from(blockOf) };
 }
 
 // ---------- Matrix construction ----------
@@ -155,8 +170,8 @@ function alignmentPositions(ver: number, size: number): number[] {
   return result;
 }
 
-function drawFormat(g: Grid, mask: number): void {
-  const data = (FORMAT_BITS_M << 3) | mask;
+function drawFormat(g: Grid, ecl: Ecl, mask: number): void {
+  const data = (FORMAT_BITS[ecl] << 3) | mask;
   let rem = data;
   for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
   const bits = ((data << 10) | rem) ^ 0x5412;
@@ -173,7 +188,7 @@ function drawFormat(g: Grid, mask: number): void {
   g.setFn(8, s - 8, true); // always-dark module
 }
 
-function drawFunctionPatterns(g: Grid, ver: number): void {
+function drawFunctionPatterns(g: Grid, ver: number, ecl: Ecl): void {
   const s = g.size;
   for (let i = 0; i < s; i++) {
     g.setFn(6, i, i % 2 === 0);
@@ -206,7 +221,7 @@ function drawFunctionPatterns(g: Grid, ver: number): void {
     }
   }
 
-  drawFormat(g, 0); // reserve the format area; rewritten once the mask is chosen
+  drawFormat(g, ecl, 0); // reserve the format area; rewritten once the mask is chosen
   if (ver >= 7) {
     let rem = ver;
     for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
@@ -220,8 +235,9 @@ function drawFunctionPatterns(g: Grid, ver: number): void {
   }
 }
 
-function placeData(g: Grid, codewords: number[]): void {
+function placeData(g: Grid, codewords: number[]): Int16Array {
   const s = g.size;
+  const owner = new Int16Array(s * s).fill(-1);
   let i = 0;
   for (let right = s - 1; right >= 1; right -= 2) {
     if (right === 6) right = 5;
@@ -233,11 +249,13 @@ function placeData(g: Grid, codewords: number[]): void {
         const idx = y * s + x;
         if (!g.isFn[idx] && i < codewords.length * 8) {
           g.modules[idx] = (codewords[i >>> 3] >>> (7 - (i & 7))) & 1;
+          owner[idx] = i >>> 3;
           i++;
         }
       }
     }
   }
+  return owner;
 }
 
 function maskApplies(mask: number, x: number, y: number): boolean {
@@ -314,25 +332,35 @@ function penalty(g: Grid): number {
   return score;
 }
 
-/** Encodes `text` (as UTF-8 bytes) into a QR code at error-correction level M. */
-export function encodeQr(text: string): QrMatrix {
-  const bytes = utf8(text);
+/** Max payload bytes for a version at a level (byte mode). */
+export function byteCapacity(ver: number, ecl: Ecl): number {
+  return Math.floor((dataCodewords(ver, ecl) * 8 - 4 - (ver <= 9 ? 8 : 16)) / 8);
+}
 
-  let ver = 1;
-  const fits = (v: number) => 4 + (v <= 9 ? 8 : 16) + bytes.length * 8 <= dataCodewords(v) * 8;
-  while (ver <= MAX_VERSION && !fits(ver)) ver++;
-  if (ver > MAX_VERSION) throw new Error("That URL is too long to fit in a QR code.");
+function minVersion(byteLength: number, ecl: Ecl): number | null {
+  for (let v = 1; v <= MAX_VERSION; v++) {
+    if (4 + (v <= 9 ? 8 : 16) + byteLength * 8 <= dataCodewords(v, ecl) * 8) return v;
+  }
+  return null;
+}
+
+/** Encodes `text` (as UTF-8 bytes) into a QR code at the given error-correction level. */
+export function encodeQr(text: string, ecl: Ecl): QrMatrix {
+  const bytes = utf8(text);
+  const ver = minVersion(bytes.length, ecl);
+  if (ver === null) throw new Error("That URL is too long to fit in a QR code.");
 
   const size = ver * 4 + 17;
   const g = new Grid(size);
-  drawFunctionPatterns(g, ver);
-  placeData(g, buildCodewords(bytes, ver));
+  drawFunctionPatterns(g, ver, ecl);
+  const { codewords, blockOf } = buildCodewords(bytes, ver, ecl);
+  const codewordOf = placeData(g, codewords);
 
   let bestMask = 0;
   let bestScore = Infinity;
   for (let mask = 0; mask < 8; mask++) {
     applyMask(g, mask);
-    drawFormat(g, mask);
+    drawFormat(g, ecl, mask);
     const score = penalty(g);
     if (score < bestScore) {
       bestScore = score;
@@ -341,7 +369,19 @@ export function encodeQr(text: string): QrMatrix {
     applyMask(g, mask); // undo
   }
   applyMask(g, bestMask);
-  drawFormat(g, bestMask);
+  drawFormat(g, ecl, bestMask);
 
-  return { size, modules: g.modules };
+  return { size, ecl, modules: g.modules, codewordOf, blockOf, maxErrorsPerBlock: ECC_PER_BLOCK[ecl][ver] >> 1 };
+}
+
+/**
+ * Encodes with the strongest error correction that still fits (H, then Q, then M).
+ * More error correction is what lets a logo cover the middle of the code.
+ */
+export function encodeBest(text: string): QrMatrix {
+  const length = utf8(text).length;
+  for (const ecl of ["H", "Q", "M"] as const) {
+    if (minVersion(length, ecl) !== null) return encodeQr(text, ecl);
+  }
+  throw new Error("That URL is too long to fit in a QR code.");
 }

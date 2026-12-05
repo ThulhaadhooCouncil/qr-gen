@@ -1,15 +1,8 @@
-import type { QrMatrix } from "./qr";
-
 /**
- * Renders a QR matrix as a PNG: black modules on a fully transparent background.
- *
- * Uses a 1-bit palette image (index 0 = transparent, index 1 = opaque black),
- * so even the largest codes stay small. Compression uses the platform's
- * CompressionStream, which is available on Workers and in Node 18+.
+ * Writes an 8-bit palette PNG. `palette` is RGBA, 4 bytes per entry; the alpha
+ * values go into a tRNS chunk, so transparent and semi-transparent entries work.
+ * Compression uses the platform's CompressionStream (Workers and Node 18+).
  */
-
-const SCALE = 12; // pixels per module
-const QUIET = 2; // transparent margin, in modules
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -42,37 +35,41 @@ async function zlibDeflate(raw: Uint8Array<ArrayBuffer>): Promise<Uint8Array<Arr
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-export async function renderPng({ size, modules }: QrMatrix): Promise<Uint8Array<ArrayBuffer>> {
-  const dim = (size + QUIET * 2) * SCALE;
-  const rowBytes = Math.ceil(dim / 8);
-  const raw = new Uint8Array((rowBytes + 1) * dim); // each row: filter byte (0) + packed pixels
+export async function encodeIndexedPng(
+  width: number,
+  height: number,
+  indices: Uint8Array,
+  palette: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const entries = palette.length / 4;
 
-  for (let my = 0; my < size; my++) {
-    // Build one pixel row for this module row, then repeat it SCALE times.
-    const row = new Uint8Array(rowBytes);
-    for (let mx = 0; mx < size; mx++) {
-      if (!modules[my * size + mx]) continue;
-      const x0 = (mx + QUIET) * SCALE;
-      for (let px = x0; px < x0 + SCALE; px++) row[px >> 3] |= 0x80 >> (px & 7);
-    }
-    for (let r = 0; r < SCALE; r++) {
-      const y = (my + QUIET) * SCALE + r;
-      raw.set(row, y * (rowBytes + 1) + 1);
-    }
+  // Each scanline is prefixed with a filter-type byte (0 = none).
+  const raw = new Uint8Array((width + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw.set(indices.subarray(y * width, (y + 1) * width), y * (width + 1) + 1);
   }
 
   const ihdr = new Uint8Array(13);
   const iv = new DataView(ihdr.buffer);
-  iv.setUint32(0, dim);
-  iv.setUint32(4, dim);
-  ihdr[8] = 1; // bit depth
+  iv.setUint32(0, width);
+  iv.setUint32(4, height);
+  ihdr[8] = 8; // bit depth
   ihdr[9] = 3; // colour type: palette
+
+  const plte = new Uint8Array(entries * 3);
+  const trns = new Uint8Array(entries);
+  for (let i = 0; i < entries; i++) {
+    plte[i * 3] = palette[i * 4];
+    plte[i * 3 + 1] = palette[i * 4 + 1];
+    plte[i * 3 + 2] = palette[i * 4 + 2];
+    trns[i] = palette[i * 4 + 3];
+  }
 
   const parts = [
     new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk("IHDR", ihdr),
-    chunk("PLTE", new Uint8Array([0, 0, 0, 0, 0, 0])),
-    chunk("tRNS", new Uint8Array([0, 255])),
+    chunk("PLTE", plte),
+    chunk("tRNS", trns),
     chunk("IDAT", await zlibDeflate(raw)),
     chunk("IEND", new Uint8Array(0)),
   ];

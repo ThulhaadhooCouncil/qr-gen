@@ -1,6 +1,5 @@
 import indexHtml from "./index.html";
-import { encodeQr } from "./qr";
-import { renderPng } from "./png";
+import { renderQrPng } from "./render";
 
 const MAX_BODY = 16 * 1024;
 const MAX_URL_BYTES = 2048;
@@ -73,7 +72,7 @@ export default {
         const checked = validateUrl(body.url);
         if ("error" in checked) return err(400, checked.error);
         try {
-          const png = await renderPng(encodeQr(checked.url));
+          const png = await renderQrPng(checked.url);
           return new Response(png, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
         } catch (e) {
           return err(422, e instanceof Error ? e.message : "Could not encode URL.");
