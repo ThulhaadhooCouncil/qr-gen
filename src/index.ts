@@ -1,8 +1,12 @@
 import indexHtml from "./index.html";
 import { renderQrPng } from "./render";
+import { VERSION } from "./version";
 
 const MAX_BODY = 16 * 1024;
 const MAX_URL_BYTES = 2048;
+
+// The page carries a placeholder for the build's commit hash; fill it in once.
+const PAGE = indexHtml.replace("__VERSION__", VERSION);
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -52,7 +56,7 @@ export default {
     switch (route) {
       case "GET /":
       case "HEAD /":
-        return new Response(request.method === "HEAD" ? null : indexHtml, {
+        return new Response(request.method === "HEAD" ? null : PAGE, {
           headers: {
             "content-type": "text/html; charset=utf-8",
             "content-security-policy":

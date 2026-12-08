@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "node scripts/write-version.mjs && tsc --noEmit"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250910.0",

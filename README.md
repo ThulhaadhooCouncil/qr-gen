@@ -44,6 +44,15 @@ npm run deploy
 - `src/logo.ts`, `src/logo-data.ts`: the logo, embedded as a small palette image and resized per code.
 - `src/png.ts`: palette PNG writer with transparency.
 - `src/index.html`: the UI.
+- `scripts/write-version.mjs`: generates `src/version.ts` at build time.
+
+## Version in the footer
+
+The footer shows the short git commit hash of the running build. `scripts/write-version.mjs` writes it to
+`src/version.ts` (git-ignored) before every `wrangler dev` and `wrangler deploy`, via the `build` setting in
+`wrangler.jsonc`. It takes the hash from Cloudflare's build environment (`WORKERS_CI_COMMIT_SHA`), or from your
+local git checkout (with `-dirty` added if you have uncommitted changes), and shows `dev` if neither is
+available. Nothing needs configuring.
 
 ## The logo
 

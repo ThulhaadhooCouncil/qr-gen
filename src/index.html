@@ -67,7 +67,10 @@
   .switch[aria-checked="true"] .thumb { transform: translateX(18px); box-shadow: none; }
   .switch svg { width: 18px; height: 18px; }
 
-  main { max-width: 880px; margin: 0 auto; padding: 32px 24px 64px; }
+  main { max-width: 880px; margin: 0 auto; padding: 32px 24px 24px; }
+
+  footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 0 24px 32px; }
+  footer code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
   h1 { font-size: 1.7rem; letter-spacing: -0.02em; margin: 0 0 6px; }
   .lede { margin: 0 0 24px; color: var(--muted); }
@@ -150,6 +153,8 @@
     </div>
   </section>
 </main>
+
+<footer>Version <code>__VERSION__</code></footer>
 
 <script>
 (function () {

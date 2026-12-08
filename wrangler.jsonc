@@ -3,5 +3,8 @@
   "name": "qr-gen",
   "main": "src/index.ts",
   "compatibility_date": "2025-09-01",
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+
+  // Writes src/version.ts (the commit hash shown in the footer) before every dev run and deploy.
+  "build": { "command": "node scripts/write-version.mjs" }
 }
